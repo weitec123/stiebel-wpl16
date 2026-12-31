@@ -32,39 +32,11 @@ Dazu gibt es Reiter für Parameter und Service sowie Unterseiten wie WPM-Display
 
 ## Verdrahtung
 
-```mermaid
-flowchart LR
-  subgraph ESP["ESP32"]
-    G18["GPIO18"]
-    G23["GPIO23"]
-    G19["GPIO19"]
-    G17["GPIO17"]
-  end
-  subgraph MCP["MCP2515-Modul"]
-    SCK
-    SI
-    SO
-    CS
-    H["CAN-H"]
-    L["CAN-L"]
-    M["GND"]
-  end
-  subgraph WP["CAN-Bus der Wärmepumpe"]
-    WH["H"]
-    WL["L"]
-    WM["⊥ Masse"]
-  end
-  G18 -->|Takt| SCK
-  G23 -->|MOSI| SI
-  SO -->|MISO| G19
-  G17 -->|Chip Select| CS
-  H <--> WH
-  L <--> WL
-  M --- WM
-```
+![Verdrahtung: ESP32 über SPI mit dem MCP2515-Modul, dieses über CAN-H, CAN-L und Masse mit der Wärmepumpe](docs/img/verdrahtung.svg)
 
 | ESP32 | MCP2515 |
 |---|---|
+| 5V oder 3V3, je nach Modul | VCC |
 | GPIO18 | SCK |
 | GPIO23 | SI (MOSI) |
 | GPIO19 | SO (MISO) |
@@ -77,7 +49,8 @@ Ein Interrupt-Pin wird nicht verwendet. Der CAN-Bus läuft mit **20 kbit/s**.
 
 - Anlage spannungsfrei schalten. Arbeiten an der Wärmepumpe gehören in fachkundige Hände.
 - Die Klemmen im Schaltplan deines Geräts prüfen. Eine vorhandene Plus-Klemme am CAN-Anschluss nicht verbinden.
-- Die ESP32-Pins vertragen nur 3,3 V. Versorgung des CAN-Moduls nach dessen Datenblatt wählen.
+- Versorgung (rot gestrichelt) nach dem Datenblatt deines Moduls wählen. Die ESP32-Pins vertragen nur 3,3 V, bei 5-V-Modulen den Pegel an SO beachten.
+- Masse zur Wärmepumpe (grau gestrichelt) wird empfohlen.
 
 ## Einrichten
 
