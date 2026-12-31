@@ -27,6 +27,7 @@ Dazu gibt es Reiter für Parameter und Service sowie Unterseiten wie WPM-Display
 | Teil | Hinweis |
 |---|---|
 | ESP32 Entwicklungsboard | `esp32dev` |
+| USB-Ladegerät mit Kabel | versorgt den ESP32, das CAN-Modul bekommt seinen Strom vom ESP32 |
 | CAN-Modul mit MCP2515 | über SPI, die Konfiguration nutzt den ESPHome-Standard von 8 MHz Quarz |
 | Drei Adern zum CAN-Bus der Wärmepumpe | CAN-H, CAN-L, Masse |
 
