@@ -1,0 +1,1134 @@
+esphome:
+  name: heatingpump
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
+
+# Enable logging
+logger:
+  level: INFO
+
+# Enable Home Assistant API
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+  services:
+    - service: pull_canmsg
+      variables:
+        idx: int
+        addr: int
+        val: int
+      then:
+        - lambda: |-
+            int getA = static_cast<int>(addr); //Adresse in Byte 0 u. 1 schreiben
+            id(sh_state)[0]=getA>>8;
+            id(sh_state)[1]=getA-((getA>>8)<<8);
+
+            getA = static_cast<int>(idx); //Elster-Index übernehmen
+            //Wenn Elster-Index <= 0xff => an Byte-Stelle 2 schreiben
+            if( (getA>>8) == 0x00) {
+              id(sh_state)[2]=getA-((getA>>8)<<8);
+
+              getA = static_cast<int>(val); //Datenwert übernehmen und an Stelle 3 u. 4 schreiben, 5 u. 6 ist 0x00
+              id(sh_state)[3]=getA>>8;
+              id(sh_state)[4]=getA-((getA>>8)<<8);
+              id(sh_state)[5]=0x00;
+              id(sh_state)[6]=0x00;
+            }
+            else {
+              //Wenn Elster-Index > 0xff kommt 0xfa an Stelle 2, der Index steht dann an Stelle 3 u. 4
+              id(sh_state)[2]=0xfa;
+              id(sh_state)[3]=getA>>8;
+              id(sh_state)[4]=getA-((getA>>8)<<8);
+
+              getA = static_cast<int>(val); //der Datenwert steht dann an Stelle 5 u. 6
+              id(sh_state)[5]=getA>>8;
+              id(sh_state)[6]=getA-((getA>>8)<<8);
+            }
+
+
+
+
+ota:
+  password: !secret ota_password
+  platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+  # Enable fallback hotspot (captive portal) in case wifi connection fails
+  ap:
+    ssid: !secret fallback_ap_ssid
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+globals:
+
+#################################################################
+# Stiebel Eltron WPL16
+# Inneneinheit: CAN ID 180 (read: 3100, write: 3000)
+# Außeneinheit: Abfrage über 0x700, Antworten auf 0x500
+#################################################################
+
+#CAN read address for heat pump manager (Inneneinheit)
+  - id: PumpCANread_id
+    type: int[2]
+    initial_value: '{0x31, 0x00}'
+    restore_value: no
+#CAN write address for heat pump manager
+  - id: PumpCANwrite_id
+    type: int[2]
+    initial_value: '{0x30, 0x00}'
+    restore_value: no
+
+#CAN read address for outdoor unit (Außeneinheit)
+  - id: OutdoorCANread_id
+    type: int[2]
+    initial_value: '{0xA1, 0x00}'
+    restore_value: no
+
+#CAN ID of esp-home device is set to 680
+  - id: internalResponse_id
+    type: int[2]
+    initial_value: '{0xd2, 0x00}'
+    restore_value: no
+
+#Array declaration to send CAN-Bus message from homeassistant
+  - id: sh_state
+    type: int[7]
+    initial_value: '{0x00,0x00,0x00,0x00,0x00,0x00,0x00}'
+    restore_value: no
+#Array declaration to send CAN-Bus message from programcode
+  - id: send_state
+    type: int[7]
+    initial_value: '{0x00,0x00,0x00,0x00,0x00,0x00,0x00}'
+    restore_value: no
+
+  - id: el_aufnahmeleistung_ww_tag_wh_float
+    type: float
+    restore_value: yes
+  - id: el_aufnahmeleistung_ww_tag_wh_flag
+    type: bool
+    restore_value: yes
+  - id: el_aufnahmeleistung_ww_tag_kwh
+    type: float
+    restore_value: yes
+  - id: el_aufnahmeleistung_ww_tag_kwh_flag
+    type: bool
+    restore_value: yes
+  - id: el_aufnahmeleistung_heiz_tag_wh_float
+    type: float
+    restore_value: yes
+  - id: el_aufnahmeleistung_heiz_tag_wh_flag
+    type: bool
+    restore_value: yes
+  - id: el_aufnahmeleistung_heiz_tag_kwh
+    type: float
+    restore_value: yes
+  - id: el_aufnahmeleistung_heiz_tag_kwh_flag
+    type: bool
+    restore_value: yes
+  - id: el_aufnahmeleistung_ww_total_kWh_float
+    type: float
+    restore_value: no
+  - id: el_aufnahmeleistung_ww_total_kWh_flag
+    type: bool
+    restore_value: no
+  - id: el_aufnahmeleistung_ww_total_mWh
+    type: float
+    restore_value: no
+  - id: el_aufnahmeleistung_ww_total_mWh_flag
+    type: bool
+    restore_value: no
+  - id: el_aufnahmeleistung_heiz_total_kWh_float
+    type: float
+    restore_value: no
+  - id: el_aufnahmeleistung_heiz_total_kWh_flag
+    type: bool
+    restore_value: no
+  - id: el_aufnahmeleistung_heiz_total_mWh
+    type: float
+    restore_value: no
+  - id: el_aufnahmeleistung_heiz_total_mWh_flag
+    type: bool
+    restore_value: no
+
+  - id: volumenstrom_float
+    type: float
+    restore_value: no
+
+  - id: VD_starts_h
+    type: int
+    initial_value: '0'
+    restore_value: no
+  - id: VD_starts_t
+    initial_value: '0'
+    type: float
+    restore_value: no
+
+  - id: vd_heizen_laufzeit_h
+    type: float
+    initial_value: '0'
+    restore_value: no
+  - id: vd_ww_laufzeit_h
+    type: float
+    initial_value: '0'
+    restore_value: no
+
+  - id: waermemertrag_ww_tag_wh_float
+    type: float
+    restore_value: yes
+  - id: waermemertrag_ww_tag_wh_flag
+    type: bool
+    restore_value: yes
+  - id: waermemertrag_ww_tag_kwh
+    type: float
+    restore_value: yes
+  - id: waermemertrag_ww_tag_kwh_flag
+    type: bool
+    restore_value: yes
+
+  - id: waermemertrag_heiz_tag_wh_float
+    type: float
+    restore_value: yes
+  - id: waermemertrag_heiz_tag_wh_flag
+    type: bool
+    restore_value: yes
+  - id: waermemertrag_heiz_tag_kwh
+    type: float
+    restore_value: yes
+  - id: waermemertrag_heiz_tag_kwh_flag
+    type: bool
+    restore_value: yes
+
+  - id: waermemertrag_ww_total_kWh_float
+    type: float
+    restore_value: no
+  - id: waermemertrag_ww_total_kWh_flag
+    type: bool
+    restore_value: no
+  - id: waermemertrag_ww_total_mWh
+    type: float
+    restore_value: no
+  - id: waermemertrag_ww_total_mWh_flag
+    type: bool
+    restore_value: no
+
+  - id: waermemertrag_heiz_total_kWh_float
+    type: float
+    restore_value: no
+  - id: waermemertrag_heiz_total_kWh_flag
+    type: bool
+    restore_value: no
+  - id: waermemertrag_heiz_total_mWh
+    type: float
+    restore_value: no
+  - id: waermemertrag_heiz_total_mWh_flag
+    type: bool
+    restore_value: no
+
+
+sensor:
+  - platform: template
+    name: "Außentemperatur"
+    id: temperature_outside
+    unit_of_measurement: "°C"
+    icon: "mdi:thermometer-lines"
+    device_class: "temperature"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    lambda: |-
+      id(send_state)[0]=id(PumpCANread_id)[0];id(send_state)[1]=id(PumpCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x00;id(send_state)[4]=0x0c;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor).publish_state(true);
+      id(update_sensor).publish_state(false);
+      return {};
+    update_interval: 10min
+
+  - platform: template
+    name: "Warmwassertemperatur"
+    id: temperature_water
+    unit_of_measurement: "°C"
+    icon: "mdi:thermometer-lines"
+    device_class: "temperature"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    lambda: |-
+      id(send_state)[0]=id(PumpCANread_id)[0];id(send_state)[1]=id(PumpCANread_id)[1];id(send_state)[2]=0x0e;id(send_state)[3]=0x01;id(send_state)[4]=0x00;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor).publish_state(true);
+      id(update_sensor).publish_state(false);
+      return {};
+    update_interval: 10min
+
+  - platform: template
+    name: "Verdichterstarts"
+    id: VD_starts
+    unit_of_measurement: "a.u."
+    icon: "mdi:chart-bell-curve-cumulative"
+    device_class: "power_factor"
+    state_class: "measurement"
+    lambda: |-
+      // Register 0x0199 testen (0x071c/0x071d existieren nicht bei WPL16 -> 0x8000)
+      id(send_state)[0]=id(PumpCANread_id)[0];id(send_state)[1]=id(PumpCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x01;id(send_state)[4]=0x99;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor).publish_state(true);
+      id(update_sensor).publish_state(false);
+      return {};
+    update_interval: 30min
+    accuracy_decimals: 0
+
+  - platform: template
+    name: "VD Heizen Laufzeit"
+    id: vd_heizen_laufzeit
+    unit_of_measurement: "h"
+    icon: "mdi:timer-outline"
+    state_class: "total_increasing"
+    accuracy_decimals: 0
+
+  - platform: template
+    name: "VD Warmwasser Laufzeit"
+    id: vd_ww_laufzeit
+    unit_of_measurement: "h"
+    icon: "mdi:timer-outline"
+    state_class: "total_increasing"
+    accuracy_decimals: 0
+
+  - platform: template
+    name: "COP-Wert Heizung"
+    id: cop_heater
+    unit_of_measurement: "a.u."
+    icon: "mdi:chart-bell-curve-cumulative"
+    device_class: "power_factor"
+    state_class: "measurement"
+    accuracy_decimals: 2
+    lambda: |-
+      id(total_electric_energy_heating).update();
+      id(total_heating_energy).update();
+      float heat_cop_float = id(waermemertrag_heiz_total_mWh) / id(el_aufnahmeleistung_heiz_total_mWh);
+      return heat_cop_float;
+    force_update: true
+
+  - platform: template
+    name: "COP-Wert Warmwasser"
+    id: cop_water
+    unit_of_measurement: "a.u."
+    icon: "mdi:chart-bell-curve-cumulative"
+    device_class: "power_factor"
+    state_class: "measurement"
+    accuracy_decimals: 2
+    lambda: |-
+      id(total_heating_energy_water).update();
+      id(total_electric_energy_water).update();
+      float ww_cop_float = id(waermemertrag_ww_total_mWh) / id(el_aufnahmeleistung_ww_total_mWh);
+      return ww_cop_float;
+    force_update: true
+
+  - platform: template
+    name: "COP-Wert Gesamt"
+    id: cop_total
+    unit_of_measurement: "a.u."
+    icon: "mdi:chart-bell-curve-cumulative"
+    device_class: "power_factor"
+    state_class: "measurement"
+    accuracy_decimals: 2
+    lambda: |-
+      id(cop_water).update();
+      id(cop_heater).update();
+      float total_cop_float = (id(waermemertrag_heiz_total_mWh) + id(waermemertrag_ww_total_mWh)) / (id(el_aufnahmeleistung_heiz_total_mWh) + id(el_aufnahmeleistung_ww_total_mWh));
+      return total_cop_float;
+    force_update: true
+    update_interval: 6h
+
+  - platform: template
+    name: "Rücklauf Heizung"
+    id: temperature_return
+    unit_of_measurement: "°C"
+    icon: "mdi:waves-arrow-left"
+    device_class: "temperature"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    lambda: |-
+      id(send_state)[0]=id(PumpCANread_id)[0];id(send_state)[1]=id(PumpCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x00;id(send_state)[4]=0x16;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor).publish_state(true);
+      id(update_sensor).publish_state(false);
+      return {};
+    update_interval: 5min
+
+  - platform: template
+    name: "Vorlauf Heizung"
+    id: t_heizkreis_ist
+    unit_of_measurement: "°C"
+    icon: "mdi:waves-arrow-right"
+    device_class: "temperature"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    lambda: |-
+      id(send_state)[0]=id(PumpCANread_id)[0];id(send_state)[1]=id(PumpCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x02;id(send_state)[4]=0xca;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor).publish_state(true);
+      id(update_sensor).publish_state(false);
+      return {};
+    update_interval: 5min
+
+  - platform: template
+    name: "Rücklauf Heizung Soll"
+    id: t_heizkreis_soll
+    unit_of_measurement: "°C"
+    icon: "mdi:waves-arrow-left"
+    device_class: "temperature"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    lambda: |-
+      id(send_state)[0]=id(PumpCANread_id)[0];id(send_state)[1]=id(PumpCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x01;id(send_state)[4]=0xd7;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor).publish_state(true);
+      id(update_sensor).publish_state(false);
+      return {};
+    update_interval: 15min
+
+  - platform: template
+    name: "Speicher Soll Temperatur"
+    id: t_ww_soll
+    unit_of_measurement: "°C"
+    icon: "mdi:thermometer-water"
+    device_class: "temperature"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    lambda: |-
+      id(send_state)[0]=id(PumpCANread_id)[0];id(send_state)[1]=id(PumpCANread_id)[1];id(send_state)[2]=0x03;id(send_state)[3]=0x00;id(send_state)[4]=0x00;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor).publish_state(true);
+      id(update_sensor).publish_state(false);
+      return {};
+    update_interval: 15min
+
+  - platform: template
+    name: "Speicher IST Temperatur"
+    id: t_ww_ist
+    unit_of_measurement: "°C"
+    icon: "mdi:thermometer-lines"
+    device_class: "temperature"
+    state_class: "measurement"
+    accuracy_decimals: 1
+
+  - platform: template
+    name: "Puffertemperatur"
+    id: puffertemperatur_log
+    unit_of_measurement: "°C"
+    icon: "mdi:thermometer-high"
+    device_class: "temperature"
+    state_class: "measurement"
+    accuracy_decimals: 1
+
+  - platform: template
+    name: "Eco Speicher Soll Temperatur"
+    id: ww_temp_eco_log
+    unit_of_measurement: "°C"
+    icon: "mdi:thermometer-low"
+    device_class: "temperature"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    lambda: |-
+      id(send_state)[0]=id(PumpCANread_id)[0];id(send_state)[1]=id(PumpCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x0a;id(send_state)[4]=0x06;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor).publish_state(true);
+      id(update_sensor).publish_state(false);
+      return {};
+    update_interval: 10min
+
+  - platform: template
+    name: "Komfort Speicher Soll Temperatur"
+    id: ww_temp_komfort_log
+    unit_of_measurement: "°C"
+    icon: "mdi:thermometer-high"
+    device_class: "temperature"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    lambda: |-
+      id(send_state)[0]=id(PumpCANread_id)[0];id(send_state)[1]=id(PumpCANread_id)[1];id(send_state)[2]=0x13;id(send_state)[3]=0x00;id(send_state)[4]=0x00;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor).publish_state(true);
+      id(update_sensor).publish_state(false);
+      return {};
+    update_interval: 10min
+
+  - platform: template
+    name: "Volumenstrom"
+    id: volumenstrom_log
+    unit_of_measurement: "l/min"
+    icon: "mdi:waves-arrow-right"
+    state_class: "measurement"
+    accuracy_decimals: 2
+    lambda: |-
+      id(send_state)[0]=id(PumpCANread_id)[0];id(send_state)[1]=id(PumpCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x06;id(send_state)[4]=0x73;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor).publish_state(true);
+      id(update_sensor).publish_state(false);
+      return {};
+    update_interval: 1min
+
+  - platform: template
+    name: "Heizungsdruck"
+    id: heizungsdruck_log
+    unit_of_measurement: "bar"
+    icon: "mdi:gauge"
+    device_class: "pressure"
+    state_class: "measurement"
+    accuracy_decimals: 2
+    lambda: |-
+      id(send_state)[0]=id(PumpCANread_id)[0];id(send_state)[1]=id(PumpCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x06;id(send_state)[4]=0x74;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor).publish_state(true);
+      id(update_sensor).publish_state(false);
+      return {};
+    update_interval: 7min
+
+#--- Momentanverbrauch aus 0x480 Register 0x0917 ---
+
+  - platform: template
+    name: "Aktuelle Leistung"
+    id: power_current
+    unit_of_measurement: "W"
+    device_class: "power"
+    state_class: "measurement"
+    accuracy_decimals: 0
+    icon: "mdi:lightning-bolt"
+
+#--- Energiewerte Außeneinheit - Abfrage über 0x700, Antwort auf 0x500 ---
+
+  - platform: template
+    name: "Stromverbrauch Warmwasser heute"
+    id: daily_electric_energy_water
+    unit_of_measurement: "kWh"
+    device_class: "energy"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+    icon: "mdi:transmission-tower"
+
+  - platform: template
+    name: "Stromverbrauch Heizung heute"
+    id: daily_electric_energy_heating
+    unit_of_measurement: "kWh"
+    device_class: "energy"
+    state_class: "total_increasing"
+    icon: "mdi:transmission-tower"
+    accuracy_decimals: 3
+
+  - platform: template
+    name: "WM Warmwasser heute"
+    id: daily_heating_energy_water
+    unit_of_measurement: "kWh"
+    device_class: "energy"
+    icon: "mdi:water-boiler"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+
+  - platform: template
+    name: "WM Heizung heute"
+    id: daily_heating_energy
+    unit_of_measurement: "kWh"
+    device_class: "energy"
+    icon: "mdi:water-boiler"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+
+  - platform: template
+    name: "Stromverbrauch Warmwasser total"
+    id: total_electric_energy_water
+    unit_of_measurement: "MWh"
+    device_class: "energy"
+    state_class: "total_increasing"
+    icon: "mdi:transmission-tower"
+    accuracy_decimals: 3
+    lambda: |-
+      id(send_state)[0]=id(OutdoorCANread_id)[0];id(send_state)[1]=id(OutdoorCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x09;id(send_state)[4]=0x1c;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor_700).publish_state(true);
+      id(update_sensor_700).publish_state(false);
+      id(send_state)[0]=id(OutdoorCANread_id)[0];id(send_state)[1]=id(OutdoorCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x09;id(send_state)[4]=0x1d;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor_700).publish_state(true);
+      id(update_sensor_700).publish_state(false);
+      if (id(el_aufnahmeleistung_ww_total_mWh_flag) and id(el_aufnahmeleistung_ww_total_kWh_flag)){
+        id(el_aufnahmeleistung_ww_total_mWh) += id(el_aufnahmeleistung_ww_total_kWh_float);
+        float val=id(el_aufnahmeleistung_ww_total_mWh);
+        id(el_aufnahmeleistung_ww_total_mWh_flag)=false;
+        id(el_aufnahmeleistung_ww_total_kWh_flag)=false;
+        return val;
+      }
+      else{return {};}
+
+  - platform: template
+    name: "Stromverbrauch Heizung total"
+    id: total_electric_energy_heating
+    unit_of_measurement: "MWh"
+    device_class: "energy"
+    icon: "mdi:transmission-tower"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+    lambda: |-
+      id(send_state)[0]=id(OutdoorCANread_id)[0];id(send_state)[1]=id(OutdoorCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x09;id(send_state)[4]=0x20;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor_700).publish_state(true);
+      id(update_sensor_700).publish_state(false);
+      id(send_state)[0]=id(OutdoorCANread_id)[0];id(send_state)[1]=id(OutdoorCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x09;id(send_state)[4]=0x21;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor_700).publish_state(true);
+      id(update_sensor_700).publish_state(false);
+      if (id(el_aufnahmeleistung_heiz_total_mWh_flag) and id(el_aufnahmeleistung_heiz_total_kWh_flag)){
+        id(el_aufnahmeleistung_heiz_total_mWh) += id(el_aufnahmeleistung_heiz_total_kWh_float);
+        float val=id(el_aufnahmeleistung_heiz_total_mWh);
+        id(el_aufnahmeleistung_heiz_total_mWh_flag)=false;
+        id(el_aufnahmeleistung_heiz_total_kWh_flag)=false;
+        return val;
+      }
+      else{return {};}
+
+  - platform: template
+    name: "WM Heizen total"
+    id: total_heating_energy
+    unit_of_measurement: "MWh"
+    device_class: "energy"
+    icon: "mdi:water-boiler"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+    lambda: |-
+      id(send_state)[0]=id(OutdoorCANread_id)[0];id(send_state)[1]=id(OutdoorCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x09;id(send_state)[4]=0x30;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor_700).publish_state(true);
+      id(update_sensor_700).publish_state(false);
+      id(send_state)[0]=id(OutdoorCANread_id)[0];id(send_state)[1]=id(OutdoorCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x09;id(send_state)[4]=0x31;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor_700).publish_state(true);
+      id(update_sensor_700).publish_state(false);
+      if (id(waermemertrag_heiz_total_kWh_flag) and id(waermemertrag_heiz_total_mWh_flag)){
+        id(waermemertrag_heiz_total_mWh) += id(waermemertrag_heiz_total_kWh_float);
+        float val=id(waermemertrag_heiz_total_mWh);
+        id(waermemertrag_heiz_total_kWh_flag)=false;
+        id(waermemertrag_heiz_total_mWh_flag)=false;
+        return val;
+      }
+      else{return {};}
+
+  - platform: template
+    name: "WM Warmwasser total"
+    id: total_heating_energy_water
+    unit_of_measurement: "MWh"
+    device_class: "energy"
+    icon: "mdi:water-boiler"
+    state_class: "total_increasing"
+    accuracy_decimals: 3
+    lambda: |-
+      id(send_state)[0]=id(OutdoorCANread_id)[0];id(send_state)[1]=id(OutdoorCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x09;id(send_state)[4]=0x2c;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor_700).publish_state(true);
+      id(update_sensor_700).publish_state(false);
+      id(send_state)[0]=id(OutdoorCANread_id)[0];id(send_state)[1]=id(OutdoorCANread_id)[1];id(send_state)[2]=0xfa;id(send_state)[3]=0x09;id(send_state)[4]=0x2d;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+      id(update_sensor_700).publish_state(true);
+      id(update_sensor_700).publish_state(false);
+      if (id(waermemertrag_ww_total_mWh_flag) and id(waermemertrag_ww_total_kWh_flag)){
+        id(waermemertrag_ww_total_mWh) += id(waermemertrag_ww_total_kWh_float);
+        float val=id(waermemertrag_ww_total_mWh);
+        id(waermemertrag_ww_total_mWh_flag)=false;
+        id(waermemertrag_ww_total_kWh_flag)=false;
+        return val;
+      }
+      else{return {};}
+
+
+interval:
+  - interval: 3min
+    then:
+#WM WW Tag Wh
+      - canbus.send:
+          data: !lambda return {0xA1,0x00,0xfa,0x09,0x2a,0x00,0x00};
+          can_id: 0x700
+      - delay: 500ms
+#WM WW Tag kWh
+      - canbus.send:
+          data: !lambda return {0xA1,0x00,0xfa,0x09,0x2b,0x00,0x00};
+          can_id: 0x700
+      - delay: 500ms
+#WM Heizen Tag Wh
+      - canbus.send:
+          data: !lambda return {0xA1,0x00,0xfa,0x09,0x2e,0x00,0x00};
+          can_id: 0x700
+      - delay: 500ms
+#WM Heizen Tag kWh
+      - canbus.send:
+          data: !lambda return {0xA1,0x00,0xfa,0x09,0x2f,0x00,0x00};
+          can_id: 0x700
+      - delay: 500ms
+#el. Leistungsaufnahme WW Tag Wh
+      - canbus.send:
+          data: !lambda return {0xA1,0x00,0xfa,0x09,0x1a,0x00,0x00};
+          can_id: 0x700
+      - delay: 500ms
+#el. Leistungsaufnahme WW Tag kWh
+      - canbus.send:
+          data: !lambda return {0xA1,0x00,0xfa,0x09,0x1b,0x00,0x00};
+          can_id: 0x700
+      - delay: 500ms
+#el. Leistungsaufnahme Heizen Tag Wh
+      - canbus.send:
+          data: !lambda return {0xA1,0x00,0xfa,0x09,0x1e,0x00,0x00};
+          can_id: 0x700
+      - delay: 500ms
+#el. Leistungsaufnahme Heizen Tag kWh
+      - canbus.send:
+          data: !lambda return {0xA1,0x00,0xfa,0x09,0x1f,0x00,0x00};
+          can_id: 0x700
+      - delay: 10s
+#Flags auswerten und Sensoren updaten
+      - lambda: |-
+          if (id(waermemertrag_ww_tag_kwh_flag) and id(waermemertrag_ww_tag_wh_flag)){
+            id(waermemertrag_ww_tag_kwh) += id(waermemertrag_ww_tag_wh_float);
+            id(daily_heating_energy_water).publish_state(id(waermemertrag_ww_tag_kwh));
+          }
+          id(waermemertrag_ww_tag_kwh_flag)=false;
+          id(waermemertrag_ww_tag_wh_flag)=false;
+      - lambda: |-
+          if (id(waermemertrag_heiz_tag_kwh_flag) and id(waermemertrag_heiz_tag_wh_flag)){
+            id(waermemertrag_heiz_tag_kwh) += id(waermemertrag_heiz_tag_wh_float);
+            id(daily_heating_energy).publish_state(id(waermemertrag_heiz_tag_kwh));
+          }
+          id(waermemertrag_heiz_tag_kwh_flag)=false;
+          id(waermemertrag_heiz_tag_wh_flag)=false;
+      - lambda: |-
+          if (id(el_aufnahmeleistung_ww_tag_kwh_flag) and id(el_aufnahmeleistung_ww_tag_wh_flag)){
+            id(el_aufnahmeleistung_ww_tag_kwh) += id(el_aufnahmeleistung_ww_tag_wh_float);
+            id(daily_electric_energy_water).publish_state(id(el_aufnahmeleistung_ww_tag_kwh));
+          }
+          id(el_aufnahmeleistung_ww_tag_kwh_flag)=false;
+          id(el_aufnahmeleistung_ww_tag_wh_flag)=false;
+      - lambda: |-
+          if (id(el_aufnahmeleistung_heiz_tag_kwh_flag) and id(el_aufnahmeleistung_heiz_tag_wh_flag)){
+            id(el_aufnahmeleistung_heiz_tag_kwh) += id(el_aufnahmeleistung_heiz_tag_wh_float);
+            id(daily_electric_energy_heating).publish_state(id(el_aufnahmeleistung_heiz_tag_kwh));
+          }
+          id(el_aufnahmeleistung_heiz_tag_kwh_flag)=false;
+          id(el_aufnahmeleistung_heiz_tag_wh_flag)=false;
+  
+ ############################################################################## 
+   # === FEK-Emulation: Registrierung als Bedienteil 0x301 (alle 60s zum Testen) ===
+  - interval: 60s
+    then:
+      - canbus.send:
+          can_id: 0x301
+          data: !lambda return {0x36,0x00,0xfe,0x01,0x00,0x00,0x00};
+      - lambda: 'ESP_LOGI("FEK","Registrierung gesendet auf 0x301 -> WPM 0x180");'
+ ###########
+  # === FEK: Raumtemperatur + Feuchte aktiv an WPM 0x180 melden (wie echtes FEK) ===
+  # === FEK: Raumtemperatur + Feuchte aktiv an WPM 0x180 melden ===
+  - interval: 60s
+    then:
+      # Raumtemperatur → 0x180, funktioniert bereits so
+      - canbus.send:
+          can_id: 0x301
+          data: !lambda return {0x30,0x00,0x11,0x00,0xd7,0x00,0x00};
+      - delay: 200ms
+      # Feuchte 55.5% → 0x601 (HK1-Mischer), NICHT 0x180!
+      - canbus.send:
+          can_id: 0x301
+          data: !lambda return {0xC0,0x01,0x75,0x02,0x2b,0x00,0x00};
+  ###################################################################################################
+
+text_sensor:
+  - platform: homeassistant
+    name: "ww_komfort_temp"
+    entity_id: input_text.ww_komfort_temp
+    id: HASSeingabe_wwkomforttemp
+    filters:
+     - lambda: |-
+          int eingabe=atoi(x.c_str());
+          if (eingabe < 250 or eingabe > 600) {
+            id(send_state)[0]=id(PumpCANread_id)[0];id(send_state)[1]=id(PumpCANread_id)[1];
+            id(send_state)[2]=0x13;id(send_state)[3]=0x00;id(send_state)[4]=0x00;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+            return x;
+          } else {
+            id(send_state)[0]=id(PumpCANwrite_id)[0];id(send_state)[1]=id(PumpCANwrite_id)[1];
+            id(send_state)[2]=0x13;id(send_state)[3]=eingabe>>8;id(send_state)[4]=eingabe-((eingabe>>8)<<8);
+            id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+            return x;
+          }
+    on_value:
+      then:
+        - lambda: |-
+            id(update_sensor).publish_state(true);
+            id(update_sensor).publish_state(false);
+
+  - platform: homeassistant
+    name: "ww_eco_temp"
+    entity_id: input_text.ww_eco_temp
+    id: HASSeingabe_wwecotemp
+    filters:
+     - lambda: |-
+          int eingabe=atoi(x.c_str());
+          if (eingabe < 250 or eingabe > 600) {
+            id(send_state)[0]=id(PumpCANread_id)[0];id(send_state)[1]=id(PumpCANread_id)[0];
+            id(send_state)[2]=0xfa;id(send_state)[3]=0x0a;id(send_state)[4]=0x06;id(send_state)[5]=0x00;id(send_state)[6]=0x00;
+            return x;
+          } else {
+            id(send_state)[0]=id(PumpCANwrite_id)[0];id(send_state)[1]=id(PumpCANwrite_id)[1];
+            id(send_state)[2]=0xfa;id(send_state)[3]=0x0a;id(send_state)[4]=0x06;
+            id(send_state)[5]=eingabe>>8;id(send_state)[6]=eingabe-((eingabe>>8)<<8);
+            return x;
+          }
+    on_value:
+      then:
+        - lambda: |-
+            id(update_sensor).publish_state(true);
+            id(update_sensor).publish_state(false);
+
+
+binary_sensor:
+  - platform: template
+    id: update_sensor
+    on_press:
+      then:
+        - canbus.send:
+            data: !lambda
+              return {(uint8_t)id(send_state)[0],(uint8_t)id(send_state)[1],(uint8_t)id(send_state)[2],(uint8_t)id(send_state)[3],(uint8_t)id(send_state)[4],(uint8_t)id(send_state)[5],(uint8_t)id(send_state)[6]};
+            can_id: 0x680
+
+  - platform: template
+    id: update_sensor_700
+    on_press:
+      then:
+        - canbus.send:
+            data: !lambda
+              return {(uint8_t)id(send_state)[0],(uint8_t)id(send_state)[1],(uint8_t)id(send_state)[2],(uint8_t)id(send_state)[3],(uint8_t)id(send_state)[4],(uint8_t)id(send_state)[5],(uint8_t)id(send_state)[6]};
+            can_id: 0x700
+
+
+button:
+  - platform: template
+    name: "Befehl anzeigen Sensorupdate"
+    id: can_befehl_anzeigen
+    on_press:
+      then:
+        lambda: |-
+          id(VD_starts).update();
+          id(cop_total).update();
+          ESP_LOGI("main", "sh_state: %x %x %x %x %x %x %x", id(sh_state)[0],id(sh_state)[1],id(sh_state)[2],id(sh_state)[3],id(sh_state)[4],id(sh_state)[5],id(sh_state)[6]);
+
+  - platform: template
+    name: CAN-Befehl absetzen
+    id: can_send
+    icon: "mdi:emoticon-outline"
+    on_press:
+      then:
+        - canbus.send:
+            data: !lambda
+              return {(uint8_t)id(sh_state)[0],(uint8_t)id(sh_state)[1],(uint8_t)id(sh_state)[2],(uint8_t)id(sh_state)[3],(uint8_t)id(sh_state)[4],(uint8_t)id(sh_state)[5],(uint8_t)id(sh_state)[6]};
+            can_id: 0x680
+
+  - platform: restart
+    name: "Heizraum ESP restart"
+    id: esp_heizraum_restart_bt
+    on_press:
+      - logger.log: "Button pressed"
+
+
+
+spi:
+  id: McpSpi
+  clk_pin: GPIO18
+  mosi_pin: GPIO23
+  miso_pin: GPIO19
+
+
+canbus:
+  - platform: mcp2515
+    id: my_mcp2515
+    spi_id: McpSpi
+    cs_pin: GPIO17
+    can_id: 680
+    use_extended_id: false
+    bit_rate: 20kbps
+    on_frame:
+
+#--- Inneneinheit Antworten (0x180) ---
+    - can_id: 0x180
+      then:
+        - lambda: |-
+            if(x[0]==id(internalResponse_id)[0] and x[1]==id(internalResponse_id)[1] and x[2]==0xfa and x[3]==0x07 and x[4]==0x1c) {
+              float VD_x=float((int16_t((x[6])+(x[5]<<8))))*1000;
+              id(VD_starts_t)=VD_x;
+              ESP_LOGD("main", "Verdichter Starts 1000: %f", VD_x);
+            }
+        - lambda: |-
+            if(x[0]==id(internalResponse_id)[0] and x[1]==id(internalResponse_id)[1] and x[2]==0xfa and x[3]==0x07 and x[4]==0x1d) {
+              int VD_x=((int16_t((x[6])+(x[5]<<8))));
+              id(VD_starts_h)=VD_x;
+              ESP_LOGD("main", "Verdichter Starts 100: %i", VD_x);
+              // Beide Werte vorhanden -> direkt publishen
+              id(VD_starts).publish_state(id(VD_starts_h) + id(VD_starts_t));
+            }
+        - lambda: |-
+            if(x[0]==id(internalResponse_id)[0] and x[1]==id(internalResponse_id)[1] and x[2]==0x13) {
+              float temperature=(float((int16_t((x[4])+(x[3]<<8))))/10);
+              id(ww_temp_komfort_log).publish_state(temperature);
+            }
+        - lambda: |-
+            if(x[0]==id(internalResponse_id)[0] and x[1]==id(internalResponse_id)[1] and x[2]==0xfa and x[3]==0x06 and x[4]==0x73) {
+              float current=(float((int16_t((x[6])+(x[5]<<8))))/100);
+              id(volumenstrom_log).publish_state(current);
+              id(volumenstrom_float)=current;
+            }
+        - lambda: |-
+            if(x[0]==id(internalResponse_id)[0] and x[1]==id(internalResponse_id)[1] and x[2]==0xfa and x[3]==0x06 and x[4]==0x74) {
+              float pressure=(float((int16_t((x[6])+(x[5]<<8))))/100);
+              id(heizungsdruck_log).publish_state(pressure);
+            }
+        - lambda: |-
+            if(x[0]==id(internalResponse_id)[0] and x[1]==id(internalResponse_id)[1] and x[3]==0x0a and x[4]==0x06) {
+              float temperature=(float((int16_t((x[6])+(x[5]<<8))))/10);
+              id(ww_temp_eco_log).publish_state(temperature);
+            }
+        - lambda: |-
+            if(x[0]==id(internalResponse_id)[0] and x[1]==id(internalResponse_id)[1] and x[3]==0x02 and x[4]==0xca) {
+              float temperature=(float((int16_t((x[6])+(x[5]<<8))))/10);
+              id(t_heizkreis_ist).publish_state(temperature);
+            }
+        - lambda: |-
+            if(x[0]==id(internalResponse_id)[0] and x[1]==id(internalResponse_id)[1] and x[3]==0x01 and x[4]==0xd7) {
+              float temperature=(float((int16_t((x[6])+(x[5]<<8))))/10);
+              id(t_heizkreis_soll).publish_state(temperature);
+            }
+        - lambda: |-
+            if(x[0]==id(internalResponse_id)[0] and x[1]==id(internalResponse_id)[1] and x[2]==0x03) {
+              float temperature=(float((int16_t((x[4])+(x[3]<<8))))/10);
+              id(t_ww_soll).publish_state(temperature);
+            }
+        - lambda: |-
+            if(x[2]==0x0e) {
+              float temperature=(float((int16_t((x[4])+(x[3]<<8))))/10);
+              id(temperature_water).publish_state(temperature);
+            }
+        - lambda: |-
+            if(x[0]==id(internalResponse_id)[0] and x[1]==id(internalResponse_id)[1] and x[2]==0x0e) {
+              float temperature=float((int16_t((x[4])+(x[3]<<8))))/10;
+              id(t_ww_ist).publish_state(temperature);
+              id(puffertemperatur_log).publish_state(temperature);
+            }
+        - lambda: |-
+            if(x[0]==id(internalResponse_id)[0] and x[1]==id(internalResponse_id)[1] and x[3]==0x00 and x[4]==0x16) {
+              float temperature=float((int16_t((x[6])+(x[5]<<8))))/10;
+              id(temperature_return).publish_state(temperature);
+            }
+        - lambda: |-
+            if(x[0]==id(internalResponse_id)[0] and x[1]==id(internalResponse_id)[1] and x[3]==0x00 and x[4]==0x0c) {
+              float temperature=float((int16_t((x[6])+(x[5]<<8))));
+              if(temperature>65000) temperature=(temperature-65536);
+              temperature=temperature/10;
+              id(temperature_outside).publish_state(temperature);
+            }
+        - lambda: |-
+              ESP_LOGI("main", "Antwort von 180 Hex: %x %x %x %x %x %x %x", int(x[0]),int(x[1]),int(x[2]),int(x[3]),int(x[4]),int(x[5]),int(x[6]));
+              ESP_LOGI("main", "Antwort von 180 klein Float: %f Dez: %i %i", float(int((x[4])+(x[3]<<8))), int(x[3]), int(x[4]));
+  ################
+                # === FEK-Emulation: auf Manager(0x180)-Anfragen + 0x300-Broadcasts antworten ===
+        - lambda: |-
+            uint16_t recv = 8*(x[0] & 0xF0) + (x[1] & 0x7F);
+            uint8_t  type = x[0] & 0x0F;
+            uint16_t key  = (x[2]==0xfa) ? ((x[3]<<8)|x[4]) : x[2];
+            uint16_t val  = (x[2]==0xfa) ? ((x[5]<<8)|x[6]) : ((x[3]<<8)|x[4]);
+            bool forUs = (recv == 0x301);
+            bool bcast = (x[1]==0x79) && ((x[0]&0xF0)==0x60);  // 0x300-Gruppe
+            if (!forUs && !bcast) return;
+            ESP_LOGW("FEK","*** WPM(180) spricht uns an! type=%u key=0x%04x val=0x%04x ***", type, key, val);
+
+            // System-Init (Typ 6) beantworten -> Typ 7
+            if (type==0x6 && key==0xfe) {
+              std::vector<uint8_t> r = { (uint8_t)(((can_id>>3)&0xf0)|0x7),
+                                         (uint8_t)(can_id & 0xff), 0xfe,0x01,0,0,0 };
+              id(my_mcp2515).send_data(0x301, false, r);
+              ESP_LOGW("FEK","System-Init beantwortet"); return;
+            }
+            // Registrierung bestaetigt
+            if (type==0x7 && key==0xfe && val==0x0100) {
+              ESP_LOGW("FEK","*** REGISTRIERUNG BESTAETIGT ***"); return;
+            }
+            // Read-Requests (Typ 1) beantworten -> Typ 2
+            if (type==0x1) {
+              uint8_t b0 = (uint8_t)(((can_id>>3)&0xf0)|0x2);
+              uint8_t b1 = (uint8_t)(can_id & 0xff);
+              std::vector<uint8_t> r;
+              if      (key==0x0199) r={b0,b1,0xfa,0x01,0x99,0x01,0xa0};
+              else if (key==0x019a) r={b0,b1,0xfa,0x01,0x9a,0x00,0x03};
+              else if (key==0x0005) r={b0,b1,0xfa,0x00,0x05,0x00,0xdc};
+              else if (key==0x0008) r={b0,b1,0xfa,0x00,0x08,0x00,0xc8};
+              else if (key==0x0011) r={b0,b1,0xfa,0x00,0x11,0x00,0xc7};
+              else if (key==0x0075) r={b0,b1,0xfa,0x00,0x75,0x02,0x2b}; // Feuchte 55.5%
+              else { ESP_LOGW("FEK","Unbeantworteter Read key=0x%04x",key); return; }
+              id(my_mcp2515).send_data(0x301, false, r);
+              ESP_LOGW("FEK","Read 0x%04x beantwortet",key); return;
+            }
+            // WPM-Trigger 0x4ecd -> Temp(0x4ec7)+Feuchte(0x4ec8) an Mischer 0x601
+            if (type==0x0 && key==0x4ecd) {
+              std::vector<uint8_t> t={0xC0,0x01,0xfa,0x4e,0xc7,0x00,0xc6}; // 19.8 C
+              std::vector<uint8_t> h={0xC0,0x01,0xfa,0x4e,0xc8,0x01,0xeb}; // 49.1 %
+              id(my_mcp2515).send_data(0x301,false,t);
+              id(my_mcp2515).send_data(0x301,false,h);
+              ESP_LOGW("FEK","0x4ecd -> Temp+Feuchte gesendet"); return;
+            }
+####################
+#--- Außeneinheit Antworten (0x500) ---
+#   Antwort-Header: x[0]=0xe2, x[1]=0x00 laut Config1
+#   Falls das nicht stimmt sehen wir es im Raw-Log unten
+    - can_id: 0x500
+      then:
+        - lambda: |-
+            if(x[2]==0xfa and x[3]==0x09) {
+              if(x[4]==0x1a){
+                id(el_aufnahmeleistung_ww_tag_wh_float)=(float((int((x[6])+(x[5]<<8))))/1000);
+                id(el_aufnahmeleistung_ww_tag_wh_flag)=true;
+                ESP_LOGD("main","el ww tag wh: %f",id(el_aufnahmeleistung_ww_tag_wh_float));}
+              else if(x[4]==0x1b){
+                id(el_aufnahmeleistung_ww_tag_kwh)=float(int((x[6])+(x[5]<<8)));
+                id(el_aufnahmeleistung_ww_tag_kwh_flag)=true;
+                ESP_LOGD("main","el ww tag kwh: %f",id(el_aufnahmeleistung_ww_tag_kwh));}
+              else if(x[4]==0x1c){
+                id(el_aufnahmeleistung_ww_total_kWh_float)=(float((int((x[6])+(x[5]<<8))))/1000);
+                id(el_aufnahmeleistung_ww_total_kWh_flag)=true;
+                ESP_LOGD("main","el ww total kWh: %f",id(el_aufnahmeleistung_ww_total_kWh_float));}
+              else if(x[4]==0x1d){
+                id(el_aufnahmeleistung_ww_total_mWh)=float(int((x[6])+(x[5]<<8)));
+                id(el_aufnahmeleistung_ww_total_mWh_flag)=true;
+                ESP_LOGD("main","el ww total mWh: %f",id(el_aufnahmeleistung_ww_total_mWh));}
+              else if(x[4]==0x1e){
+                id(el_aufnahmeleistung_heiz_tag_wh_float)=(float((int((x[6])+(x[5]<<8))))/1000);
+                id(el_aufnahmeleistung_heiz_tag_wh_flag)=true;
+                ESP_LOGD("main","el heiz tag wh: %f",id(el_aufnahmeleistung_heiz_tag_wh_float));}
+              else if(x[4]==0x1f){
+                id(el_aufnahmeleistung_heiz_tag_kwh)=float(int((x[6])+(x[5]<<8)));
+                id(el_aufnahmeleistung_heiz_tag_kwh_flag)=true;
+                ESP_LOGD("main","el heiz tag kwh: %f",id(el_aufnahmeleistung_heiz_tag_kwh));}
+              else if(x[4]==0x20){
+                id(el_aufnahmeleistung_heiz_total_kWh_float)=(float((int((x[6])+(x[5]<<8))))/1000);
+                id(el_aufnahmeleistung_heiz_total_kWh_flag)=true;
+                ESP_LOGD("main","el heiz total kWh: %f",id(el_aufnahmeleistung_heiz_total_kWh_float));}
+              else if(x[4]==0x21){
+                id(el_aufnahmeleistung_heiz_total_mWh)=float(int((x[6])+(x[5]<<8)));
+                id(el_aufnahmeleistung_heiz_total_mWh_flag)=true;
+                ESP_LOGD("main","el heiz total mWh: %f",id(el_aufnahmeleistung_heiz_total_mWh));}
+              else if(x[4]==0x2a){
+                id(waermemertrag_ww_tag_wh_float)=float(int((x[6])+(x[5]<<8)))/1000;
+                id(waermemertrag_ww_tag_wh_flag)=true;
+                ESP_LOGD("main","wm ww tag wh: %f",id(waermemertrag_ww_tag_wh_float));}
+              else if(x[4]==0x2b){
+                id(waermemertrag_ww_tag_kwh)=float(int((x[6])+(x[5]<<8)));
+                id(waermemertrag_ww_tag_kwh_flag)=true;
+                ESP_LOGD("main","wm ww tag kwh: %f",id(waermemertrag_ww_tag_kwh));}
+              else if(x[4]==0x2c){
+                id(waermemertrag_ww_total_kWh_float)=float(int((x[6])+(x[5]<<8)))/1000;
+                id(waermemertrag_ww_total_kWh_flag)=true;
+                ESP_LOGD("main","wm ww total kWh: %f",id(waermemertrag_ww_total_kWh_float));}
+              else if(x[4]==0x2d){
+                id(waermemertrag_ww_total_mWh)=float(int((x[6])+(x[5]<<8)));
+                id(waermemertrag_ww_total_mWh_flag)=true;
+                ESP_LOGD("main","wm ww total mWh: %f",id(waermemertrag_ww_total_mWh));}
+              else if(x[4]==0x2e){
+                id(waermemertrag_heiz_tag_wh_float)=float(int((x[6])+(x[5]<<8)))/1000;
+                id(waermemertrag_heiz_tag_wh_flag)=true;
+                ESP_LOGD("main","wm heiz tag wh: %f",id(waermemertrag_heiz_tag_wh_float));}
+              else if(x[4]==0x2f){
+                id(waermemertrag_heiz_tag_kwh)=float(int((x[6])+(x[5]<<8)));
+                id(waermemertrag_heiz_tag_kwh_flag)=true;
+                ESP_LOGD("main","wm heiz tag kwh: %f",id(waermemertrag_heiz_tag_kwh));}
+              else if(x[4]==0x30){
+                id(waermemertrag_heiz_total_kWh_float)=float(int((x[6])+(x[5]<<8)))/1000;
+                id(waermemertrag_heiz_total_kWh_flag)=true;
+                ESP_LOGD("main","wm heiz total kWh: %f",id(waermemertrag_heiz_total_kWh_float));}
+              else if(x[4]==0x31){
+                id(waermemertrag_heiz_total_mWh)=float(int((x[6])+(x[5]<<8)));
+                id(waermemertrag_heiz_total_mWh_flag)=true;
+                ESP_LOGD("main","wm heiz total mWh: %f",id(waermemertrag_heiz_total_mWh));}
+            }
+#Laufzeiten - spontan von Außeneinheit (x[0]=0x92) + Verdichterstarts-Kandidaten
+        - lambda: |-
+            if(x[0]==0x92 and x[1]==0x00 and x[2]==0xfa) {
+              if(x[3]==0x07 and x[4]==0xfc) {
+                float val=float(int((x[6])+(x[5]<<8)));
+                id(vd_heizen_laufzeit).publish_state(val);
+                ESP_LOGD("main", "VD Heizen Laufzeit: %f h", val);}
+              else if(x[3]==0x07 and x[4]==0xfd) {
+                float val=float(int((x[6])+(x[5]<<8)));
+                ESP_LOGI("main", "0x07fd Wert: %f", val);}
+              else if(x[3]==0x07 and x[4]==0xfe) {
+                float val=float(int((x[6])+(x[5]<<8)));
+                ESP_LOGI("main", "0x07fe Wert: %f", val);}
+              else if(x[3]==0x07 and x[4]==0xff) {
+                float val=float(int((x[6])+(x[5]<<8)));
+                ESP_LOGI("main", "0x07ff Wert: %f", val);}
+              else if(x[3]==0x08 and x[4]==0x00) {
+                float val=float(int((x[6])+(x[5]<<8)));
+                ESP_LOGI("main", "0x0800 Wert: %f", val);}
+              else if(x[3]==0x08 and x[4]==0x01) {
+                float val=float(int((x[6])+(x[5]<<8)));
+                ESP_LOGI("main", "0x0801 VD Starts Kandidat: %f", val);}
+              else if(x[3]==0x08 and x[4]==0x02) {
+                float val=float(int((x[6])+(x[5]<<8)));
+                id(vd_ww_laufzeit).publish_state(val);
+                ESP_LOGD("main", "VD WW Laufzeit: %f h", val);}
+              else if(x[3]==0x08 and x[4]==0x03) {
+                float val=float(int((x[6])+(x[5]<<8)));
+                ESP_LOGI("main", "0x0803 Wert: %f", val);}
+              else if(x[3]==0x08 and x[4]==0x04) {
+                float val=float(int((x[6])+(x[5]<<8)));
+                ESP_LOGI("main", "0x0804 Wert: %f", val);}
+            }
+        - lambda: |-
+            // Verdichterstarts 0x0199 - Antwort auf 0x180 auswerten
+            if(x[0]==id(internalResponse_id)[0] and x[1]==id(internalResponse_id)[1] and x[2]==0xfa and x[3]==0x01 and x[4]==0x99) {
+              int val=int16_t((x[6])+(x[5]<<8));
+              ESP_LOGI("main", "0x0199 VD Starts Kandidat (auf 0x500): %i", val);
+              if(val > 0 and val != 0x8000) {
+                id(VD_starts).publish_state(val);
+              }
+            }
+        - lambda: |-
+              ESP_LOGI("main", "Antwort von 500 Hex: %x %x %x %x %x %x %x", int(x[0]),int(x[1]),int(x[2]),int(x[3]),int(x[4]),int(x[5]),int(x[6]));
+
+#Raw Log 700
+    - can_id: 0x700
+      then:
+        - lambda: |-
+              ESP_LOGI("main", "Antwort von 700 Hex: %x %x %x %x %x %x %x", int(x[0]),int(x[1]),int(x[2]),int(x[3]),int(x[4]),int(x[5]),int(x[6]));
+              ESP_LOGI("main", "Antwort von 700 Float: %f Dez: %i %i", float(int((x[6])+(x[5]<<8))), int(x[5]), int(x[6]));
+
+#Momentanverbrauch + Raw Log 480
+    - can_id: 0x480
+      then:
+        - lambda: |-
+            if(x[1]==0x00 and x[2]==0xfa and x[3]==0x09 and x[4]==0x17) {
+              float power = float(int((x[6])+(x[5]<<8)));
+              if (power < 10000) {
+                id(power_current).publish_state(power);
+                ESP_LOGD("main", "Aktuelle Leistung: %f W", power);
+              }
+            }
+        - lambda: |-
+              ESP_LOGI("main", "Antwort von 480 Hex: %x %x %x %x %x %x %x", int(x[0]),int(x[1]),int(x[2]),int(x[3]),int(x[4]),int(x[5]),int(x[6]));
+              ESP_LOGI("main", "Antwort von 480 Float: %f Dez: %i %i", float(int((x[6])+(x[5]<<8))), int(x[5]), int(x[6]));
+       ###########
+
+#Raw Log 100
+    - can_id: 0x100
+      then:
+        - lambda: |-
+              ESP_LOGI("main", "Antwort von 100 Hex: %x %x %x %x %x %x %x", int(x[0]),int(x[1]),int(x[2]),int(x[3]),int(x[4]),int(x[5]),int(x[6]));
+
+#Raw Log 601
+    - can_id: 0x601
+      then:
+        - lambda: |-
+            ESP_LOGI("FEK","0x601 Hex: %x %x %x %x %x %x %x",
+              int(x[0]),int(x[1]),int(x[2]),int(x[3]),int(x[4]),int(x[5]),int(x[6]));
+
+#alles sniffen
+    - can_id: 0
+      can_id_mask: 0
+      use_extended_id: false
+      then:
+        - lambda: |-
+            uint16_t recv = 8*(x[0] & 0xF0) + (x[1] & 0x7F);
+            uint8_t  type = x[0] & 0x0F;
+            uint16_t key  = (x[2]==0xfa) ? ((x[3]<<8)|x[4]) : x[2];
+            uint16_t val  = (x[2]==0xfa) ? ((x[5]<<8)|x[6]) : ((x[3]<<8)|x[4]);
+            if (recv == 0x301)
+            ESP_LOGE("POLL","WPM fragt FEK: type=%u key=0x%04x", type, key);
+          #if (key == 0x0075)
+          #ESP_LOGE("HIT","0x0075 von recv=0x%03x type=%u val=0x%04x", recv, type, val);
+          #if (recv == 0x180) return;   // 0x180 macht Block 1 schon -> hier nur FREMDE Frames
+          #ESP_LOGW("SNIFF","recv=0x%03x type=%u key=0x%04x val=0x%04x", recv, type, key, val);
