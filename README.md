@@ -29,6 +29,7 @@ Dazu gibt es Reiter für Parameter und Service sowie Unterseiten wie WPM-Display
 | ESP32 Entwicklungsboard | `esp32dev` |
 | USB-Ladegerät mit Kabel | versorgt den ESP32, das CAN-Modul bekommt seinen Strom vom ESP32 |
 | CAN-Modul mit MCP2515 | über SPI, die Konfiguration nutzt den ESPHome-Standard von 8 MHz Quarz |
+| Widerstand 4,9 kΩ | in der Leitung von SO zu GPIO19 |
 | Drei Adern zum CAN-Bus der Wärmepumpe | CAN-H, CAN-L, Masse |
 
 ## Verdrahtung
@@ -37,10 +38,10 @@ Dazu gibt es Reiter für Parameter und Service sowie Unterseiten wie WPM-Display
 
 | ESP32 | MCP2515 |
 |---|---|
-| 3V3 | VCC |
+| 5V (VIN) | VCC |
 | GPIO18 | SCK |
 | GPIO23 | SI (MOSI) |
-| GPIO19 | SO (MISO) |
+| GPIO19 | SO (MISO), mit 4,9 kΩ Widerstand in der Leitung |
 | GPIO17 | CS |
 | GND | GND |
 
@@ -50,7 +51,7 @@ Ein Interrupt-Pin wird nicht verwendet. Der CAN-Bus läuft mit **20 kbit/s**.
 
 - Anlage spannungsfrei schalten. Arbeiten an der Wärmepumpe gehören in fachkundige Hände.
 - Die Klemmen im Schaltplan deines Geräts prüfen. Eine vorhandene Plus-Klemme am CAN-Anschluss nicht verbinden.
-- Das Modul ist hier mit 3,3 V eingezeichnet (rot gestrichelt, am Gerät noch nicht nachgeprüft). Viele MCP2515-Module haben den CAN-Treiber TJA1050, der laut Datenblatt 5 V braucht. Wer 5 V verwendet, sollte den Pegel an SO (GPIO19) auf 3,3 V begrenzen.
+- Das CAN-Modul läuft mit 5 V. Die ESP32-Pins sind nur für 3,3 V ausgelegt, deshalb sitzt zwischen SO und GPIO19 ein Widerstand von 4,9 kΩ in Reihe. Er begrenzt den Strom in den Pin. Wer die Spannung selbst senken möchte, nimmt einen Spannungsteiler oder Pegelwandler.
 - Masse zur Wärmepumpe (grau gestrichelt) wird empfohlen.
 
 ## Einrichten
