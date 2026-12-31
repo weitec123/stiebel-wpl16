@@ -37,7 +37,7 @@ Dazu gibt es Reiter für Parameter und Service sowie Unterseiten wie WPM-Display
 
 | ESP32 | MCP2515 |
 |---|---|
-| 5V oder 3V3, je nach Modul | VCC |
+| 5V (VIN) | VCC |
 | GPIO18 | SCK |
 | GPIO23 | SI (MOSI) |
 | GPIO19 | SO (MISO) |
@@ -50,7 +50,7 @@ Ein Interrupt-Pin wird nicht verwendet. Der CAN-Bus läuft mit **20 kbit/s**.
 
 - Anlage spannungsfrei schalten. Arbeiten an der Wärmepumpe gehören in fachkundige Hände.
 - Die Klemmen im Schaltplan deines Geräts prüfen. Eine vorhandene Plus-Klemme am CAN-Anschluss nicht verbinden.
-- Versorgung (rot gestrichelt) nach dem Datenblatt deines Moduls wählen. Die ESP32-Pins vertragen nur 3,3 V, bei 5-V-Modulen den Pegel an SO beachten.
+- Das Modul läuft in diesem Aufbau mit 5 V. Dann liefert SO ebenfalls 5 V, die ESP32-Pins sind aber nur für 3,3 V ausgelegt. Für einen Nachbau empfiehlt sich ein Pegelwandler oder Spannungsteiler an SO (GPIO19).
 - Masse zur Wärmepumpe (grau gestrichelt) wird empfohlen.
 
 ## Einrichten
